@@ -1,0 +1,57 @@
+{
+  "expo": {
+    "name": "Goal Notebook",
+    "slug": "goal-notebook",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "goalnotebook",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#E8EEF2"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "app.goalnotebook.personal",
+      "appleTeamId": "6BXG4NPGKC",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Photograph your notebook to digitize goals and prove completion.",
+        "NSPhotoLibraryUsageDescription": "Choose notebook photos for goal plans and end-of-day proof."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#E8EEF2",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "package": "app.goalnotebook.personal",
+      "permissions": ["CAMERA", "READ_MEDIA_IMAGES"]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-font",
+      "expo-web-browser",
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Choose notebook photos for goal plans and end-of-day proof.",
+          "cameraPermission": "Photograph your notebook to digitize goals and prove completion."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "sounds": [],
+          "mode": "production"
+        }
+      ]
+    ]
+  }
+}
