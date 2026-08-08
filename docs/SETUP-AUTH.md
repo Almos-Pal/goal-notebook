@@ -59,7 +59,7 @@ Deployed auth helper: **`https://goal-notebook-auth.vercel.app/auth/callback`**
 2. **Site URL:** `https://goal-notebook-auth.vercel.app` (Expo Go) **or** `goalnotebook://auth/callback` (native-only is fine too)
 3. **Redirect URLs** (add all you use):
    - `https://goal-notebook-auth.vercel.app/auth/callback` — Expo Go
-   - `goalnotebook://auth/callback` — **required for the native iPhone build**
+   - `goalnotebook://auth/callback` — **required for native iOS and Android** (Android intent-filter: scheme `goalnotebook`, host `auth`)
 4. App `.env` (Expo Go only — native ignores this and uses the custom scheme):
    ```
    EXPO_PUBLIC_AUTH_REDIRECT_URL=https://goal-notebook-auth.vercel.app/auth/callback

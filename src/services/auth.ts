@@ -1,12 +1,15 @@
 import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
+import { Platform } from 'react-native';
 import type { Session, User } from '@supabase/supabase-js';
+import { parseAuthParams, redactAuthUrl } from './authParams';
 import { isSupabaseConfigured, supabase } from './supabase';
 
 WebBrowser.maybeCompleteAuthSession();
 
 const NATIVE_SCHEME = 'goalnotebook';
+/** Must match Supabase Redirect URLs and Android intent-filter host/path. */
 const NATIVE_CALLBACK = `${NATIVE_SCHEME}://auth/callback`;
 const HTTPS_CALLBACK_DEFAULT = 'https://goal-notebook-auth.vercel.app/auth/callback';
 
@@ -29,20 +32,18 @@ function httpsAuthCallback(): string {
 }
 
 /**
- * Supabase OAuth `redirectTo` — always HTTPS helper so Google/Supabase keep query params.
- * The Vercel page then deep-links into the app with the same ?code= / #tokens.
+ * Expo Go → HTTPS Vercel helper.
+ * Native iOS/Android → custom scheme (Android Custom Tabs break on HTTPS→JS→app hops).
  */
 export function getAuthRedirectUrl(): string {
-  // HTTPS for Supabase (keeps ?code=). Native return is matched via goalnotebook:// below.
-  return httpsAuthCallback();
+  if (isExpoGo()) return httpsAuthCallback();
+  return NATIVE_CALLBACK;
 }
 
-/** What ASWebAuthenticationSession should watch for to close the sheet. */
+/** URL prefix that closes the auth browser session. */
 function authSessionReturnUrl(): string {
-  if (isExpoGo()) {
-    return httpsAuthCallback();
-  }
-  return `${NATIVE_SCHEME}://`;
+  if (isExpoGo()) return httpsAuthCallback();
+  return NATIVE_CALLBACK;
 }
 
 export function getNativeCallbackUrl(): string {
@@ -61,48 +62,6 @@ export function onAuthStateChange(callback: (session: Session | null) => void): 
     callback(session);
   });
   return () => data.subscription.unsubscribe();
-}
-
-/** Parse OAuth params from custom-scheme or https callback URLs. */
-export function parseAuthParams(url: string): {
-  code?: string;
-  access_token?: string;
-  refresh_token?: string;
-  error?: string;
-  error_description?: string;
-} {
-  const out: Record<string, string> = {};
-
-  const qIndex = url.indexOf('?');
-  const hIndex = url.indexOf('#');
-  let query = '';
-  let hash = '';
-
-  if (qIndex >= 0) {
-    query = url.slice(qIndex + 1, hIndex >= 0 && hIndex > qIndex ? hIndex : undefined);
-  }
-  if (hIndex >= 0) {
-    hash = url.slice(hIndex + 1);
-  }
-
-  for (const part of [query, hash]) {
-    if (!part) continue;
-    for (const pair of part.split('&')) {
-      if (!pair) continue;
-      const eq = pair.indexOf('=');
-      const key = decodeURIComponent(eq >= 0 ? pair.slice(0, eq) : pair);
-      const value = decodeURIComponent(eq >= 0 ? pair.slice(eq + 1) : '');
-      if (key) out[key] = value;
-    }
-  }
-
-  return out;
-}
-
-function redactUrl(url: string): string {
-  return url
-    .replace(/([?&#](?:access_token|refresh_token|code)=)[^&]+/gi, '$1…')
-    .slice(0, 220);
 }
 
 async function createSessionFromUrl(url: string): Promise<Session | null> {
@@ -129,21 +88,19 @@ async function createSessionFromUrl(url: string): Promise<Session | null> {
   }
 
   throw new Error(
-    `No session in redirect.\nReceived: ${redactUrl(url)}\n` +
+    `No session in redirect.\nReceived: ${redactAuthUrl(url)}\n` +
       `Supabase redirectTo: ${getAuthRedirectUrl()}\n` +
-      `Native deep link should be: ${NATIVE_CALLBACK}?code=…\n` +
-      `Confirm Redirect URLs include both the HTTPS callback and ${NATIVE_CALLBACK}.`,
+      `Add exactly this Redirect URL in Supabase: ${NATIVE_CALLBACK}`,
   );
 }
 
-/** Handle deep link / auth session URL (Vercel page → app, or WebBrowser result). */
 let signInInFlight = false;
 
+/** Handle deep link / auth session URL. */
 export async function handleAuthCallbackUrl(url: string): Promise<Session | null> {
   if (!url.includes('auth/callback') && !url.includes('access_token') && !url.includes('code=')) {
     return null;
   }
-  // Avoid racing with signInWithGoogle on the same one-time code.
   if (signInInFlight) return null;
   return createSessionFromUrl(url);
 }
@@ -166,6 +123,14 @@ export async function signInWithGoogle(): Promise<Session> {
   const returnUrl = authSessionReturnUrl();
 
   try {
+    if (Platform.OS === 'android') {
+      try {
+        await WebBrowser.warmUpAsync();
+      } catch {
+        /* optional */
+      }
+    }
+
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
@@ -192,14 +157,27 @@ export async function signInWithGoogle(): Promise<Session> {
           if (settled) return;
           if (!url.includes('auth/callback') && !url.includes('code=')) return;
           settled = true;
-          void WebBrowser.dismissAuthSession();
+          // dismissAuthSession/dismissBrowser are iOS/web-only; Android Custom Tabs
+          // have no dismiss API and calling them throws UnavailabilityError.
+          if (Platform.OS !== 'android') {
+            try {
+              WebBrowser.dismissAuthSession();
+            } catch {
+              /* optional */
+            }
+          }
           void sessionFromUrl(url).then(resolve, reject);
         });
         linkCleanup.fn = () => sub.remove();
       });
 
       const browserResult = await (async (): Promise<Session | null> => {
-        const result = await WebBrowser.openAuthSessionAsync(data.url, returnUrl);
+        const result = await WebBrowser.openAuthSessionAsync(data.url, returnUrl, {
+          // Helps Android Chrome Custom Tabs complete the handoff.
+          showInRecents: true,
+          preferEphemeralSession: false,
+          createTask: false,
+        });
         if (settled) return null;
         if (result.type === 'success' && result.url) {
           settled = true;
@@ -213,20 +191,26 @@ export async function signInWithGoogle(): Promise<Session> {
 
       const late = await Promise.race([
         linkPromise,
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
       ]);
       if (late) return late;
 
       throw new Error(
         `Sign-in did not return to the app.\n\n` +
-          `Supabase redirectTo: ${redirectTo}\n` +
-          `Auth session watches: ${returnUrl}\n\n` +
-          `Redirect URLs must include:\n` +
-          `• ${redirectTo}\n` +
-          `• ${NATIVE_CALLBACK}`,
+          `Redirect: ${redirectTo}\n` +
+          `In Supabase → Authentication → URL Configuration → Redirect URLs add:\n` +
+          `• ${NATIVE_CALLBACK}\n` +
+          (isExpoGo() ? `• ${httpsAuthCallback()}` : `• ${httpsAuthCallback()} (Expo Go)`),
       );
     } finally {
       linkCleanup.fn?.();
+      if (Platform.OS === 'android') {
+        try {
+          await WebBrowser.coolDownAsync();
+        } catch {
+          /* optional */
+        }
+      }
     }
   } finally {
     signInInFlight = false;
