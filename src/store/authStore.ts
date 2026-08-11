@@ -10,7 +10,7 @@ import {
 } from '../services/cloudSync';
 import { registerAndSaveExpoPushToken } from '../services/pushToken';
 import { isSupabaseConfigured } from '../services/supabase';
-import { useAppStore } from '../store';
+import { bumpWidgets, useAppStore } from '../store';
 
 type AuthStore = {
   ready: boolean;
@@ -141,6 +141,9 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
           captures: mergedCaptures,
           transfers: syncedTransfers,
         });
+        bumpWidgets();
+      } else {
+        bumpWidgets();
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Sync failed';

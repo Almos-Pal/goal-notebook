@@ -73,6 +73,7 @@ export function TodayScreen() {
     <Screen style={styles.flex}>
       <BrandMark />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <View style={styles.heroGap} />
         <Title>Today</Title>
         <Body muted>{formatDisplayDate(date)}</Body>
 
@@ -164,5 +165,6 @@ export function TodayScreen() {
 const styles = StyleSheet.create({
   flex: { flex: 1, paddingBottom: 0 },
   content: { paddingBottom: spacing.xl, gap: spacing.xs },
+  heroGap: { height: spacing.sm },
   footer: { marginTop: spacing.xl, gap: spacing.sm },
 });

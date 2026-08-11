@@ -1,0 +1,6 @@
+{
+  "name": "goal-widget-storage",
+  "version": "1.0.0",
+  "main": "index.ts",
+  "private": true
+}

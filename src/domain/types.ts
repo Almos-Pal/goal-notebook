@@ -58,6 +58,8 @@ export type Settings = {
   eveningReminders: boolean;
   /** Local notification at 00:00 Europe/Budapest (no Apple Push / aps-environment needed). */
   midnightReminder: boolean;
+  /** What accepted friends see about your today plan. */
+  friendsGoalVisibility: 'count_only' | 'full_text';
   visionProvider: VisionProvider;
   /** Stored on-device only. Never commit. */
   visionApiKey: string;

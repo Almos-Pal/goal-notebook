@@ -21,6 +21,33 @@ import { TEST_GOALS_TODAY } from './domain/testGoals';
 import type { Capture, DayPlan, Goal, Settings, Transfer } from './domain/types';
 import { notifyDryRunEnforcement } from './services/notifications';
 import { scheduleCloudSync } from './services/syncTrigger';
+import { scheduleWidgetSync } from './services/widgetBridge';
+import { tryAwardFriendPokeBoost } from './services/friends';
+import { isSupabaseConfigured, supabase } from './services/supabase';
+
+/** Push today's plan into the iOS widget App Group. */
+export function bumpWidgets() {
+  scheduleWidgetSync({
+    getTodayPlan: () => {
+      const date = todayBudapest();
+      return useAppStore.getState().plans[date];
+    },
+    setGoalStatus: (date, goalId, status, via) => {
+      useAppStore.getState().setGoalStatus(date, goalId, status, via);
+    },
+  });
+}
+
+async function awardBoostIfPoked() {
+  if (!isSupabaseConfigured() || !supabase) return;
+  try {
+    const uid = (await supabase.auth.getUser()).data.user?.id;
+    if (!uid) return;
+    await tryAwardFriendPokeBoost(uid);
+  } catch {
+    /* optional */
+  }
+}
 
 type AppState = {
   settings: Settings;
@@ -152,6 +179,7 @@ export const useAppStore = create<AppState>()(
             : s.captures,
         }));
         scheduleCloudSync();
+        bumpWidgets();
         return plan;
       },
 
@@ -163,6 +191,7 @@ export const useAppStore = create<AppState>()(
           plans: { ...s.plans, [date]: updated },
         }));
         scheduleCloudSync();
+        bumpWidgets();
         return updated;
       },
 
@@ -195,6 +224,10 @@ export const useAppStore = create<AppState>()(
           plans: { ...s.plans, [date]: { ...plan, goals } },
         }));
         scheduleCloudSync();
+        bumpWidgets();
+        if (status === 'done' && date === todayBudapest()) {
+          void awardBoostIfPoked();
+        }
       },
 
       checkAllDebug: (date) => {
@@ -215,6 +248,10 @@ export const useAppStore = create<AppState>()(
           plans: { ...s.plans, [date]: { ...plan, goals } },
         }));
         scheduleCloudSync();
+        bumpWidgets();
+        if (date === todayBudapest()) {
+          void awardBoostIfPoked();
+        }
       },
 
       uncheckAllDebug: (date) => {
@@ -234,6 +271,7 @@ export const useAppStore = create<AppState>()(
           plans: { ...s.plans, [date]: { ...plan, goals } },
         }));
         scheduleCloudSync();
+        bumpWidgets();
       },
 
       applyProof: (date, checked, imageUri, rawOcrJson) => {
@@ -274,6 +312,10 @@ export const useAppStore = create<AppState>()(
           },
         }));
         scheduleCloudSync();
+        bumpWidgets();
+        if (date === todayBudapest() && checked.some(Boolean)) {
+          void awardBoostIfPoked();
+        }
       },
 
       runEnforcement: async () => {
@@ -283,6 +325,7 @@ export const useAppStore = create<AppState>()(
           .sort();
         const summary = await applyEnforcementToDates(get, set, dates, true);
         scheduleCloudSync();
+        bumpWidgets();
         return summary;
       },
 
@@ -301,6 +344,7 @@ export const useAppStore = create<AppState>()(
         }
         const summary = await applyEnforcementToDates(get, set, [date], true);
         scheduleCloudSync();
+        bumpWidgets();
         return summary;
       },
     }),

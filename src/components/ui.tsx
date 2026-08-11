@@ -60,10 +60,12 @@ export function GhostButton({
   label,
   onPress,
   disabled,
+  style,
 }: {
   label: string;
   onPress: () => void;
   disabled?: boolean;
+  style?: ViewStyle;
 }) {
   return (
     <Pressable
@@ -71,6 +73,7 @@ export function GhostButton({
       disabled={disabled}
       style={({ pressed }) => [
         styles.ghostBtn,
+        style,
         disabled && styles.btnDisabled,
         pressed && !disabled && styles.btnPressed,
       ]}

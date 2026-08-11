@@ -19,7 +19,16 @@ const LOOKAHEAD_DAYS = 14;
 export async function ensureNotificationPermission(): Promise<boolean> {
   const current = await Notifications.getPermissionsAsync();
   if (current.granted) return true;
-  const asked = await Notifications.requestPermissionsAsync();
+  if (current.ios?.status === Notifications.IosAuthorizationStatus.DENIED) {
+    return false;
+  }
+  const asked = await Notifications.requestPermissionsAsync({
+    ios: {
+      allowAlert: true,
+      allowBadge: true,
+      allowSound: true,
+    },
+  });
   return asked.granted;
 }
 
@@ -178,28 +187,134 @@ async function fireImmediate(params: {
   channelId: string;
   title: string;
   body: string;
+  attachments?: Notifications.NotificationContentAttachmentIos[];
+  data?: Record<string, unknown>;
+  delaySeconds?: number;
 }): Promise<void> {
   await ensureAndroidChannel(params.channelId, params.channelId);
-  await Notifications.scheduleNotificationAsync({
-    content: {
-      title: params.title,
-      body: params.body,
-      sound: true,
-      ...(Platform.OS === 'android' ? { channelId: params.channelId } : {}),
-    },
-    trigger: null,
-  });
+  const delay = Math.max(1, Math.round(params.delaySeconds ?? 1));
+  const content: Notifications.NotificationContentInput = {
+    title: params.title,
+    body: params.body,
+    sound: true,
+    data: params.data,
+    ...(Platform.OS === 'android' ? { channelId: params.channelId } : {}),
+  };
+
+  try {
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        ...content,
+        ...(params.attachments?.length ? { attachments: params.attachments } : {}),
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+        seconds: delay,
+      },
+    });
+  } catch {
+    // Invalid attachment (or other content issue) — retry plain text so the sample still fires.
+    await Notifications.scheduleNotificationAsync({
+      content,
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+        seconds: delay,
+      },
+    });
+  }
 }
 
-/** Debug: immediately show every notification type the app can send. */
-export async function debugFireAllNotifications(stakeHuf: number): Promise<boolean> {
+/** Title = friend name; body is motivational (no “poke” wording). */
+export function friendNudgeCopy(fromName: string): { title: string; body: string } {
+  const name = fromName.trim() || 'A friend';
+  return {
+    title: name,
+    body: 'Keep going — finish today’s six. You’ve got this.',
+  };
+}
+
+async function downloadAvatarAttachment(
+  avatarUrl: string | null | undefined,
+): Promise<Notifications.NotificationContentAttachmentIos[] | undefined> {
+  const FileSystem = await import('expo-file-system/legacy');
+  const dest = `${FileSystem.cacheDirectory}friend-nudge-${Date.now()}.jpg`;
+
+  const tryRemote = async (): Promise<string | null> => {
+    if (!avatarUrl) return null;
+    try {
+      const withBust = avatarUrl.includes('?')
+        ? `${avatarUrl}&t=${Date.now()}`
+        : `${avatarUrl}?t=${Date.now()}`;
+      const result = await FileSystem.downloadAsync(withBust, dest);
+      if (result.status !== 200) return null;
+      const info = await FileSystem.getInfoAsync(result.uri);
+      if (!info.exists || !('size' in info) || !info.size || info.size < 64) return null;
+      return result.uri;
+    } catch {
+      return null;
+    }
+  };
+
+  const tryBundled = async (): Promise<string | null> => {
+    try {
+      const { Asset } = await import('expo-asset');
+      // Fallback so the friend nudge always has a visible thumbnail in debug.
+      const asset = Asset.fromModule(require('../../assets/icon.png'));
+      await asset.downloadAsync();
+      if (!asset.localUri) return null;
+      const bundledDest = `${FileSystem.cacheDirectory}friend-nudge-bundled.png`;
+      await FileSystem.copyAsync({ from: asset.localUri, to: bundledDest });
+      return bundledDest;
+    } catch {
+      return null;
+    }
+  };
+
+  const uri = (await tryRemote()) ?? (await tryBundled());
+  if (!uri) return undefined;
+
+  const isPng = uri.toLowerCase().endsWith('.png');
+  return [
+    {
+      identifier: 'friend-avatar',
+      url: uri,
+      type: isPng ? 'image/png' : 'image/jpeg',
+      typeHint: isPng ? 'public.png' : 'public.jpeg',
+      hideThumbnail: false,
+    },
+  ];
+}
+
+/** Debug: schedule every notification type a second apart so banners aren’t collapsed. */
+export async function debugFireAllNotifications(
+  stakeHuf: number,
+  opts?: { friendName?: string; friendAvatarUrl?: string | null },
+): Promise<boolean> {
   const ok = await ensureNotificationPermission();
   if (!ok) return false;
 
   await ensureAndroidChannel('enforcement', 'Enforcement');
   await ensureAndroidChannel('reminders', 'Evening reminders');
+  await ensureAndroidChannel('friends', 'Friends');
+  await ensureAndroidChannel('midnight', 'Midnight');
 
-  const samples = [
+  const nudge = friendNudgeCopy(opts?.friendName ?? 'test-bot');
+  const nudgeAttachments = await downloadAvatarAttachment(opts?.friendAvatarUrl);
+
+  const samples: {
+    channelId: string;
+    title: string;
+    body: string;
+    attachments?: Notifications.NotificationContentAttachmentIos[];
+    data?: Record<string, unknown>;
+  }[] = [
+    {
+      channelId: 'friends',
+      title: nudge.title,
+      body: nudge.body,
+      attachments: nudgeAttachments,
+      data: { kind: 'friend_poke', avatar_url: opts?.friendAvatarUrl ?? undefined },
+    },
     {
       channelId: 'reminders',
       title: 'Finish today’s goals',
@@ -227,10 +342,15 @@ export async function debugFireAllNotifications(stakeHuf: number): Promise<boole
     },
   ];
 
-  for (const sample of samples) {
-    await fireImmediate(sample);
-    // Stagger so iOS shows each banner instead of collapsing them.
-    await new Promise((r) => setTimeout(r, 800));
+  let fired = 0;
+  for (let i = 0; i < samples.length; i += 1) {
+    try {
+      await fireImmediate({ ...samples[i], delaySeconds: 1 + i });
+      fired += 1;
+    } catch {
+      /* keep going so one bad sample doesn’t kill the rest */
+    }
   }
-  return true;
+  return fired > 0;
 }
+

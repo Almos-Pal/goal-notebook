@@ -68,6 +68,7 @@ export function defaultSettings(): Settings {
     enableDebugChecks: ENABLE_DEBUG_CHECKS,
     eveningReminders: true,
     midnightReminder: true,
+    friendsGoalVisibility: 'count_only',
     visionProvider: 'gemini',
     visionApiKey: '',
   };

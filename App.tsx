@@ -1,7 +1,8 @@
 import { useEffect, useState, type ComponentProps } from 'react';
-import { ActivityIndicator, AppState, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, StyleSheet, View } from 'react-native';
 import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts, Fraunces_600SemiBold } from '@expo-google-fonts/fraunces';
@@ -14,11 +15,15 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Linking from 'expo-linking';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { TodayScreen } from './src/screens/TodayScreen';
-import { PlanScreen } from './src/screens/PlanScreen';
-import { ProofScreen } from './src/screens/ProofScreen';
+import { CaptureScreen } from './src/screens/CaptureScreen';
+import { FriendsScreen } from './src/screens/FriendsScreen';
+import { FriendProfileScreen, type FriendsStackParamList } from './src/screens/FriendProfileScreen';
+import { MoreScreen, type MoreStackParamList } from './src/screens/MoreScreen';
 import { HistoryScreen } from './src/screens/HistoryScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
+import { todayBudapest } from './src/domain/dates';
 import { handleAuthCallbackUrl } from './src/services/auth';
+import { acceptFriendInvite, friendlyRpcError } from './src/services/friends';
 import {
   syncEveningReminders,
   syncMidnightReminders,
@@ -26,9 +31,12 @@ import {
 import * as Notifications from 'expo-notifications';
 import { useAppStore } from './src/store';
 import { useAuthStore } from './src/store/authStore';
+import { subscribeWidgetAppState } from './src/services/widgetBridge';
 import { colors } from './src/theme';
 
 const Tab = createBottomTabNavigator();
+const FriendsStackNav = createNativeStackNavigator<FriendsStackParamList>();
+const MoreStackNav = createNativeStackNavigator<MoreStackParamList>();
 
 const navTheme = {
   ...DefaultTheme,
@@ -46,10 +54,21 @@ type IconName = ComponentProps<typeof Ionicons>['name'];
 
 const TAB_ICONS: Record<string, { outline: IconName; filled: IconName }> = {
   Today: { outline: 'sunny-outline', filled: 'sunny' },
-  Plan: { outline: 'create-outline', filled: 'create' },
-  Proof: { outline: 'camera-outline', filled: 'camera' },
-  History: { outline: 'time-outline', filled: 'time' },
-  Settings: { outline: 'settings-outline', filled: 'settings' },
+  Capture: { outline: 'camera-outline', filled: 'camera' },
+  Friends: { outline: 'people-outline', filled: 'people' },
+  More: { outline: 'ellipsis-horizontal-circle-outline', filled: 'ellipsis-horizontal-circle' },
+};
+
+const stackScreenOptions = {
+  headerStyle: { backgroundColor: colors.paper },
+  headerTintColor: colors.ink,
+  headerTitleStyle: {
+    fontFamily: 'SourceSans3_600SemiBold' as const,
+    fontSize: 17,
+    color: colors.ink,
+  },
+  headerShadowVisible: false,
+  contentStyle: { backgroundColor: 'transparent' },
 };
 
 function TabBarIcon({
@@ -69,9 +88,46 @@ function TabBarIcon({
   );
 }
 
+function FriendsStack() {
+  return (
+    <FriendsStackNav.Navigator screenOptions={stackScreenOptions}>
+      <FriendsStackNav.Screen
+        name="FriendsHome"
+        component={FriendsScreen}
+        options={{ headerShown: false }}
+      />
+      <FriendsStackNav.Screen
+        name="FriendProfile"
+        component={FriendProfileScreen}
+        options={({ route }) => ({
+          title: route.params.displayName || route.params.email || 'Friend',
+        })}
+      />
+    </FriendsStackNav.Navigator>
+  );
+}
+
+function MoreStack() {
+  return (
+    <MoreStackNav.Navigator screenOptions={stackScreenOptions}>
+      <MoreStackNav.Screen
+        name="MoreHome"
+        component={MoreScreen}
+        options={{ headerShown: false }}
+      />
+      <MoreStackNav.Screen name="History" component={HistoryScreen} options={{ title: 'History' }} />
+      <MoreStackNav.Screen
+        name="Settings"
+        component={SettingsScreen}
+        options={{ title: 'Settings' }}
+      />
+    </MoreStackNav.Navigator>
+  );
+}
+
 function RootTabs() {
   const insets = useSafeAreaInsets();
-  const bottomPad = Math.max(insets.bottom, 10);
+  const bottomPad = Math.max(insets.bottom, 12);
 
   return (
     <Tab.Navigator
@@ -87,14 +143,13 @@ function RootTabs() {
           fontSize: 11,
           marginTop: 2,
         },
-        // Let the bar grow with the home indicator; don't use a cramped fixed height.
         tabBarStyle: {
           backgroundColor: colors.mist,
           borderTopColor: colors.line,
           borderTopWidth: StyleSheet.hairlineWidth,
-          paddingTop: 8,
+          paddingTop: 10,
           paddingBottom: bottomPad,
-          minHeight: 56 + bottomPad,
+          minHeight: 58 + bottomPad,
         },
         tabBarItemStyle: {
           paddingTop: 4,
@@ -102,10 +157,9 @@ function RootTabs() {
       })}
     >
       <Tab.Screen name="Today" component={TodayScreen} options={{ title: 'Today' }} />
-      <Tab.Screen name="Plan" component={PlanScreen} options={{ title: 'Plan' }} />
-      <Tab.Screen name="Proof" component={ProofScreen} options={{ title: 'Proof' }} />
-      <Tab.Screen name="History" component={HistoryScreen} options={{ title: 'History' }} />
-      <Tab.Screen name="Settings" component={SettingsScreen} options={{ title: 'Settings' }} />
+      <Tab.Screen name="Capture" component={CaptureScreen} options={{ title: 'Capture' }} />
+      <Tab.Screen name="Friends" component={FriendsStack} options={{ title: 'Friends' }} />
+      <Tab.Screen name="More" component={MoreStack} options={{ title: 'More' }} />
     </Tab.Navigator>
   );
 }
@@ -141,6 +195,37 @@ export default function App() {
     const onUrl = ({ url }: { url: string }) => {
       void (async () => {
         try {
+          if (url.includes('friend-invite')) {
+            const parsed = Linking.parse(url);
+            const code =
+              typeof parsed.queryParams?.code === 'string'
+                ? parsed.queryParams.code
+                : Array.isArray(parsed.queryParams?.code)
+                  ? parsed.queryParams?.code[0]
+                  : null;
+            if (code && useAuthStore.getState().session) {
+              try {
+                const res = await acceptFriendInvite(code);
+                Alert.alert(
+                  'Friend added',
+                  res.already
+                    ? 'You were already friends.'
+                    : `Connected with ${res.display_name ?? 'your friend'}.`,
+                );
+              } catch (e) {
+                Alert.alert('Invite failed', friendlyRpcError(e));
+              }
+            } else if (code) {
+              Alert.alert(
+                'Sign in required',
+                'Sign in under More → Settings, then open the invite link again.',
+              );
+            }
+            return;
+          }
+          if (url.includes('://today') || url.includes('://widget')) {
+            return;
+          }
           const session = await handleAuthCallbackUrl(url);
           if (session) {
             useAuthStore.setState({ session, user: session.user });
@@ -206,6 +291,16 @@ export default function App() {
       })();
     });
     return () => sub.remove();
+  }, [hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    return subscribeWidgetAppState({
+      getTodayPlan: () => useAppStore.getState().plans[todayBudapest()],
+      setGoalStatus: (date, goalId, status, via) => {
+        useAppStore.getState().setGoalStatus(date, goalId, status, via);
+      },
+    });
   }, [hydrated]);
 
   useEffect(() => {

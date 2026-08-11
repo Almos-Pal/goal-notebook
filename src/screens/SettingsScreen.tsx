@@ -1,7 +1,11 @@
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Alert, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Body, BrandMark, Field, GhostButton, PrimaryButton, Screen, Title } from '../components/ui';
 import { SINK_LABEL, STAKE_HUF, TIMEZONE } from '../domain/constants';
 import type { VisionProvider } from '../domain/types';
+import { pickAvatarPhoto } from '../lib/photos';
+import { clearAvatar, publicAvatarUrl, uploadAvatarFromUri } from '../services/avatar';
+import { fetchMyFriendProfile, listFriends } from '../services/friends';
 import { syncEveningReminders, syncMidnightReminders, debugFireAllNotifications } from '../services/notifications';
 import { getAuthRedirectUrl } from '../services/auth';
 import { useAppStore } from '../store';
@@ -58,29 +62,129 @@ export function SettingsScreen() {
   const syncNow = useAuthStore((s) => s.syncNow);
   const pushToken = useAuthStore((s) => s.pushToken);
   const registerPush = useAuthStore((s) => s.registerPush);
+  const [avatarPath, setAvatarPath] = useState<string | null>(null);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+
+  useEffect(() => {
+    if (!authUser) {
+      setAvatarPath(null);
+      setAvatarUrl(null);
+      return;
+    }
+    void fetchMyFriendProfile()
+      .then((p) => {
+        const path = p.avatar_path ?? null;
+        setAvatarPath(path);
+        setAvatarUrl(publicAvatarUrl(path, Date.now()));
+      })
+      .catch(() => {
+        setAvatarPath(null);
+        setAvatarUrl(null);
+      });
+  }, [authUser]);
 
   function setProvider(visionProvider: VisionProvider) {
     updateSettings({ visionProvider });
   }
 
+  async function onPickAvatar(source: 'camera' | 'library') {
+    try {
+      const uri = await pickAvatarPhoto(source);
+      if (!uri) return;
+      setAvatarBusy(true);
+      setAvatarUrl(uri); // instant local preview
+      const uploaded = await uploadAvatarFromUri(uri);
+      setAvatarPath(uploaded.avatarPath);
+      setAvatarUrl(uploaded.publicUrl);
+      Alert.alert('Avatar saved', 'Your photo is on your profile and visible to friends.');
+    } catch (e) {
+      Alert.alert('Avatar upload failed', e instanceof Error ? e.message : String(e));
+      // Fall back to stored remote (if any)
+      setAvatarUrl(publicAvatarUrl(avatarPath, Date.now()));
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
+
+  async function onClearAvatar() {
+    try {
+      setAvatarBusy(true);
+      await clearAvatar();
+      setAvatarPath(null);
+      setAvatarUrl(null);
+    } catch (e) {
+      Alert.alert('Could not remove avatar', e instanceof Error ? e.message : String(e));
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
+
   function generateTestList() {
-    seedTodayTestPlan();
-    Alert.alert('Test list ready', 'Six sample goals loaded for today. Open the Today tab.');
+    Alert.alert(
+      'Generate test list?',
+      'This replaces today’s goals with six sample items. Continue?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Generate',
+          style: 'destructive',
+          onPress: () => {
+            seedTodayTestPlan();
+            Alert.alert('Test list ready', 'Six sample goals loaded for today. Open the Today tab.');
+          },
+        },
+      ],
+    );
   }
 
   async function sendAllPushSamples() {
-    const ok = await debugFireAllNotifications(settings.stakeHuf);
-    if (!ok) {
-      Alert.alert(
-        'Notifications blocked',
-        'Allow notifications in system Settings to preview pushes.',
-      );
-      return;
+    let friendName = 'test-bot';
+    let friendAvatarUrl: string | null = null;
+    try {
+      const friends = await Promise.race([
+        listFriends(),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+      ]);
+      if (friends && friends.length > 0) {
+        const sample =
+          friends.find((f) => (f.display_name || '').toLowerCase() === 'test-bot') ?? friends[0];
+        friendName = sample.display_name || sample.email || friendName;
+        friendAvatarUrl = publicAvatarUrl(sample.avatar_path) ?? null;
+      }
+      if (!friendAvatarUrl) {
+        const me = await Promise.race([
+          fetchMyFriendProfile(),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+        ]);
+        if (me) friendAvatarUrl = publicAvatarUrl(me.avatar_path) ?? null;
+      }
+    } catch {
+      /* preview still works without friends */
     }
-    Alert.alert(
-      'Pushes sent',
-      'Queued 4 samples: 17:00 reminder, 20:00 reminder, perfect day, and missed-goals stake.',
-    );
+
+    try {
+      const ok = await debugFireAllNotifications(settings.stakeHuf, {
+        friendName,
+        friendAvatarUrl,
+      });
+      if (!ok) {
+        Alert.alert(
+          'Notifications blocked',
+          'Allow notifications for Goal Notebook in iOS Settings, then try again.',
+        );
+        return;
+      }
+      Alert.alert(
+        'Notifications queued',
+        'Friend nudge comes first (with profile photo on the right). Switch to the Home Screen — long-press the banner if the image is collapsed.',
+      );
+    } catch (e) {
+      Alert.alert(
+        'Notification test failed',
+        e instanceof Error ? e.message : String(e),
+      );
+    }
   }
 
   async function onGoogleSignIn() {
@@ -168,6 +272,34 @@ export function SettingsScreen() {
             </Text>
           ) : authUser ? (
             <>
+              <View style={styles.avatarRow}>
+                {avatarUrl ? (
+                  <Image source={{ uri: avatarUrl }} style={styles.avatarImage} />
+                ) : (
+                  <View style={styles.avatarPlaceholder}>
+                    <Text style={styles.avatarLetter}>
+                      {(authUser.email ?? '?').slice(0, 1).toUpperCase()}
+                    </Text>
+                  </View>
+                )}
+                <View style={styles.avatarActions}>
+                  <GhostButton
+                    label={avatarBusy ? 'Uploading…' : 'Choose photo'}
+                    onPress={() => void onPickAvatar('library')}
+                    disabled={avatarBusy}
+                  />
+                  <GhostButton
+                    label="Take photo"
+                    onPress={() => void onPickAvatar('camera')}
+                    disabled={avatarBusy}
+                  />
+                  {avatarPath || avatarUrl ? (
+                    <Pressable onPress={() => void onClearAvatar()} disabled={avatarBusy}>
+                      <Text style={styles.clearAvatar}>Remove avatar</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
               <Text style={styles.note}>
                 Signed in as {authUser.email ?? authUser.id}
                 {authSyncing ? ' · syncing…' : ''}
@@ -215,6 +347,23 @@ export function SettingsScreen() {
               </Text>
             </>
           )}
+        </View>
+
+        <View style={styles.block}>
+          <Text style={styles.blockTitle}>Friends privacy</Text>
+          <Text style={styles.note}>
+            Manage friends on the Friends tab. When off, friends only see how many goals
+            remain; when on, they also see today’s task text.
+          </Text>
+          <ToggleRow
+            label="Friends can see today’s task text"
+            value={settings.friendsGoalVisibility === 'full_text'}
+            onPress={() => {
+              const next =
+                settings.friendsGoalVisibility === 'full_text' ? 'count_only' : 'full_text';
+              updateSettings({ friendsGoalVisibility: next });
+            }}
+          />
         </View>
 
         <View style={styles.block}>
@@ -365,6 +514,41 @@ const styles = StyleSheet.create({
     letterSpacing: 1.2,
     textTransform: 'uppercase',
     color: colors.inkMuted,
+  },
+  avatarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    marginBottom: spacing.xs,
+  },
+  avatarImage: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: colors.accentSoft,
+  },
+  avatarPlaceholder: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: colors.accentSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarLetter: {
+    fontFamily: 'Fraunces_600SemiBold',
+    fontSize: 28,
+    color: colors.ink,
+  },
+  avatarActions: {
+    flex: 1,
+    gap: spacing.sm,
+  },
+  clearAvatar: {
+    fontFamily: 'SourceSans3_600SemiBold',
+    fontSize: 13,
+    color: colors.danger,
+    marginTop: 2,
   },
   toggleRow: {
     flexDirection: 'row',

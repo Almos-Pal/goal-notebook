@@ -108,6 +108,7 @@ export async function pushLocalStateToCloud(
     persely_label: settingsSafe.perselyLabel,
     enable_debug_checks: settingsSafe.enableDebugChecks,
     evening_reminders: settingsSafe.eveningReminders,
+    friends_goal_visibility: settingsSafe.friendsGoalVisibility ?? 'count_only',
     vision_provider: settingsSafe.visionProvider,
     updated_at: new Date().toISOString(),
   });
@@ -287,6 +288,8 @@ export async function pullCloudState(): Promise<SyncPayload | null> {
         enableDebugChecks: settingsRow.enable_debug_checks,
         eveningReminders: settingsRow.evening_reminders,
         midnightReminder: true,
+        friendsGoalVisibility:
+          settingsRow.friends_goal_visibility === 'full_text' ? 'full_text' : 'count_only',
         visionProvider: settingsRow.vision_provider,
         visionApiKey: '', // never stored in cloud
       }
@@ -298,6 +301,7 @@ export async function pullCloudState(): Promise<SyncPayload | null> {
         enableDebugChecks: false,
         eveningReminders: true,
         midnightReminder: true,
+        friendsGoalVisibility: 'count_only',
         visionProvider: 'gemini',
         visionApiKey: '',
       };

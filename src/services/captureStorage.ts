@@ -1,4 +1,5 @@
 import { isSupabaseConfigured, supabase } from './supabase';
+import { readLocalImageBytes } from '../lib/readLocalImage';
 
 /**
  * Upload a local image to the private `captures` bucket.
@@ -17,13 +18,12 @@ export async function uploadCaptureToStorage(params: {
   } = await supabase.auth.getUser();
   if (!user) return null;
 
-  const response = await fetch(params.localUri);
-  const blob = await response.blob();
+  const bytes = await readLocalImageBytes(params.localUri);
   const storagePath = `${user.id}/${params.captureId}.jpg`;
 
   const { error: uploadError } = await supabase.storage
     .from('captures')
-    .upload(storagePath, blob, {
+    .upload(storagePath, bytes, {
       contentType: 'image/jpeg',
       upsert: true,
     });

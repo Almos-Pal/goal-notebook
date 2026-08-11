@@ -10,6 +10,9 @@ create table if not exists public.profiles (
   display_name text,
   expo_push_token text,
   push_updated_at timestamptz,
+  friend_invite_code text,
+  friendship_boost_points integer not null default 0,
+  avatar_path text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -152,3 +155,7 @@ create policy "transfers_all_own" on public.transfers
 insert into storage.buckets (id, name, public)
 values ('captures', 'captures', false)
 on conflict (id) do nothing;
+
+-- Friends (invite / poke / boost): see migrations/20260811_friends.sql
+-- and docs/FRIENDS.md
+

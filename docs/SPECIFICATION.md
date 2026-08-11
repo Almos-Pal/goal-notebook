@@ -1,7 +1,7 @@
 # Goal Notebook — Project Specification
 
-Version: 0.5 (draft)  
-Last updated: 2026-08-08
+Version: 0.6 (draft)  
+Last updated: 2026-08-11
 
 ## 1. Problem
 
@@ -38,13 +38,14 @@ Midnight Europe/Budapest
   → Notify + archive day
 ```
 
-## 4. Non-goals (v1)
+## 4. Non-goals (v1 core loop)
 
-- Social features, leaderboards, friends
-- Multi-user households
+- Public leaderboards / multi-user households
 - Arbitrary goal counts (always 6)
 - Replacing the notebook entirely (paper is the source of truth for planning)
 - Automated login to bank websites / scraping (forbidden — use official APIs or a safe stub)
+
+Friends (invite, poke, boost, visibility) are specified in [`FRIENDS.md`](FRIENDS.md) and ship as an additive social layer — they do **not** replace proof or Persely stakes.
 
 ## 5. Key concepts
 
@@ -60,6 +61,8 @@ Midnight Europe/Budapest
 | Debug widget | Digital checkboxes + “check all”; for testing, not the intended daily habit |
 | Enforcement job | Runs at midnight Europe/Budapest |
 | Max daily penalty | **15 000 Ft** (6 × 2 500) |
+| Friend poke | Motivational push to a friend with unfinished today’s goals |
+| Friendship boost | Social points when a poke leads to ≥1 completion that day (not money) |
 
 ## 6. Functional requirements (step by step)
 
@@ -184,6 +187,12 @@ Transfer(id, user_id, goal_id, amount, currency, provider, provider_ref, status,
 - [x] Cloud midnight enforce Edge Function + Expo push with exact Ft (dry-run transfers)
 - Setup: [`docs/SETUP-AUTH.md`](SETUP-AUTH.md) · cron: [`supabase/functions/midnight-enforce/README.md`](../supabase/functions/midnight-enforce/README.md)
 
+### Friends (social accountability)
+
+- Spec: [`docs/FRIENDS.md`](FRIENDS.md)
+- Invite codes, poke push, friendship boost, goal visibility for friends
+- Does not change stake / proof rules
+
 ### Phase 4 — Live Persely deposits — **paused**
 
 - Real Persely / OTP adapter behind same interface
@@ -267,3 +276,4 @@ Earlier idea of a second OTP bankszámla is **out of scope**. Persely replaces i
 4. Check History for Persely totals.
 5. Plan → save 6 goals → **Save edits** to fix a typo.
 6. Auth / cloud DB (Supabase + Google), Storage photos, and true 00:00 server push (Edge Function) are implemented; deploy cron per midnight-enforce README.
+7. Friends: run [`supabase/migrations/20260811_friends.sql`](../supabase/migrations/20260811_friends.sql), deploy `friend-poke` Edge Function — see [`FRIENDS.md`](FRIENDS.md).
